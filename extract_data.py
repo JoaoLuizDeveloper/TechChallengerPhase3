@@ -1,3 +1,6 @@
+# Script para pré-processamento de dados. Ele tem como função pegar o dataset bruto no formato JSONL (trn.json do LF-Amazon-1.3M)
+#  e transformá-lo em um CSV mais simples, pronto para ser usado no fine-tuning com o modelo "Question Answering".
+
 import json
 import pandas as pd
 import random

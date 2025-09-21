@@ -1,472 +1,138 @@
 # Fine-tuning do DistilBERT para Question Answering
-## Documentação Técnica Completa
+## Documentação Técnica Completa (versão revisada, sem trechos de código)
 
-### **Índice**
-1. [Visão Geral do Projeto](#1-visão-geral-do-projeto)
-2. [Preparação e Seleção do Dataset](#2-preparação-e-seleção-do-dataset)
-3. [Arquitetura e Configuração do Modelo](#3-arquitetura-e-configuração-do-modelo)
-4. [Processo de Fine-tuning](#4-processo-de-fine-tuning)
-5. [Parâmetros e Configurações](#5-parâmetros-e-configurações)
-6. [Avaliação e Métricas](#6-avaliação-e-métricas)
-7. [Instruções de Uso](#7-instruções-de-uso)
-8. [Considerações e Limitações](#8-considerações-e-limitações)
-
----
-
-## **1. Visão Geral do Projeto**
-
-### **1.1 Objetivo**
-Este projeto implementa o fine-tuning do modelo **DistilBERT-base-cased-distilled-squad** para tarefas de Question Answering (QA) utilizando um dataset personalizado de produtos e suas descrições.
-
-### **1.2 Motivação**
-O DistilBERT já vem pré-treinado no dataset SQuAD (Stanford Question Answering Dataset), mas necessita de ajustes para domínios específicos. Este projeto adapta o modelo para responder perguntas sobre produtos comerciais, transformando descrições de produtos em um sistema de QA interativo.
-
-### **1.3 Tecnologias Utilizadas**
-- **Framework**: Hugging Face Transformers 4.20+
-- **Modelo Base**: `distilbert-base-cased-distilled-squad`
-- **Dataset**: Hugging Face Datasets
-- **Hardware**: CPU/GPU compatível com PyTorch
-- **Linguagem**: Python 3.7+
+### Índice
+1. Visão Geral do Projeto
+2. Preparação e Seleção do Dataset
+3. Arquitetura e Configuração do Modelo
+4. Processo de Fine-tuning
+5. Parâmetros e Configurações
+6. Avaliação e Métricas
+7. Instruções de Uso
+8. Considerações e Limitações
+9. Validação de Inferência (pós-treino)
+10. Conclusão
 
 ---
 
-## **2. Preparação e Seleção do Dataset**
+## 1. Visão Geral do Projeto
 
-### **2.1 Origem dos Dados**
+### 1.1 Objetivo
+Realizar fine-tuning do modelo DistilBERT-base-cased-distilled-squad para Question Answering (QA) sobre um conjunto próprio de produtos e descrições. A versão revisada melhora a qualidade dos rótulos de treinamento ao usar respostas como trechos reais dentro do contexto e torna o pipeline mais robusto em CPU e GPU.
 
-#### **2.1.1 Dataset Base: LF-Amazon-1.3M**
-O dataset utilizado origina-se do **LF-Amazon-1.3M.zip**, uma coleção massiva de dados de produtos da Amazon contendo informações detalhadas sobre mais de 1.3 milhões de produtos.
+### 1.2 Motivação
+O DistilBERT já é pré-treinado em SQuAD, mas precisa de adaptação ao domínio de e-commerce. O projeto transforma descrições de produtos em um sistema de QA que retorna respostas curtas, pontuais e coerentes com o texto.
 
-#### **2.1.2 Extração do Arquivo de Treinamento**
-Do arquivo compactado LF-Amazon-1.3M.zip, foi extraído especificamente o arquivo **`trn.json`**, que contém os dados de treinamento estruturados no formato:
-
-```json
-{
-    "title": "Nome do Produto",
-    "content": "Descrição detalhada do produto com especificações...",
-    // outros campos...
-}
-```
-
-#### **2.1.3 Script de Extração: extract_data.py**
-Foi desenvolvido um script personalizado `extract_data.py` para processar o arquivo JSON e extrair apenas as informações relevantes para a tarefa de Question Answering:
-
-**Funcionalidades do extract_data.py:**
-- Leitura do arquivo `trn.json` (formato JSON Lines)
-- Extração das colunas específicas: `title` → `question` e `content` → `answer`
-- Filtragem de registros com dados incompletos ou inválidos
-- Limpeza básica de caracteres especiais e formatação
-- Exportação para formato CSV otimizado
-
-**Resultado do processamento:**
-- **Arquivo de saída**: `produtos_qa.csv`
-- **Mapeamento de colunas**:
-  - `title` (título do produto) → `question` 
-  - `content` (descrição do produto) → `answer`
-
-### **2.2 Estrutura do Dataset Processado**
-
-Após o processamento pelo `extract_data.py`, o dataset `produtos_qa.csv` possui a seguinte estrutura:
-
-```csv
-question,answer
-Girls Ballet Tutu Neon Pink,High quality 3 layer ballet tutu. 12 inches in length
-Mog's Kittens,Judith Kerr's best-selling adventures...
-Girls Ballet Tutu Neon Blue,Dance tutu for girls ages 2-8 years...
-```
-
-**Características do dataset processado:**
-- **Formato**: CSV com codificação UTF-8
-- **Colunas**: `question` (nome do produto), `answer` (descrição)
-- **Volume**: Subset selecionado do dataset original LF-Amazon-1.3M
-- **Qualidade**: Dados pré-filtrados para garantir completude
-
-### **2.2 Transformação dos Dados**
-
-#### **2.2.1 Metodologia de Conversão**
-Os dados originais (nome do produto → descrição) são transformados no formato de Question Answering através de:
-
-1. **Geração de Perguntas**: Cada produto gera 4 tipos de perguntas:
-   - `"What is {product_name}?"`
-   - `"Describe {product_name}"`
-   - `"What are the features of {product_name}?"`
-   - `"Tell me about {product_name}"`
-
-2. **Definição do Contexto**: A descrição do produto serve como contexto
-3. **Resposta**: A resposta completa é a própria descrição
-4. **Posicionamento**: `answer_start` é definido como 0 (início da descrição)
-
-#### **2.2.2 Exemplo de Transformação**
-```
-Input Original:
-- question: "Girls Ballet Tutu Neon Pink"
-- answer: "High quality 3 layer ballet tutu. 12 inches in length"
-
-Output para QA:
-- question: "What is Girls Ballet Tutu Neon Pink?"
-- context: "High quality 3 layer ballet tutu. 12 inches in length"
-- answer_text: "High quality 3 layer ballet tutu. 12 inches in length"
-- answer_start: 0
-```
-
-### **2.3 Processamento e Limpeza**
-
-#### **2.3.1 Limpeza de Dados**
-```python
-def clean_data_process():
-    # 1. Remoção de valores nulos
-    df = df.dropna()
-    
-    # 2. Conversão para string
-    df['question'] = df['question'].astype(str).str.strip()
-    df['answer'] = df['answer'].astype(str).str.strip()
-    
-    # 3. Limpeza de entidades HTML
-    text = html.unescape(text)
-    text = text.replace('&#8217;', "'").replace('&#8211;', "-")
-    
-    # 4. Remoção de linhas vazias
-    df = df[~df['question'].isin(['', 'nan', 'NaN', 'None'])]
-```
-
-#### **2.3.2 Validação**
-- **Verificação de tipos**: Garantia que todos os campos são strings válidas
-- **Verificação de completude**: Remoção de registros incompletos
-- **Validação de encoding**: Suporte a múltiplos encodings (UTF-8, Latin-1, CP1252)
-
-### **2.4 Divisão do Dataset**
-- **Treinamento**: 80% dos dados
-- **Validação**: 20% dos dados
-- **Método**: Divisão sequencial simples
+### 1.3 Tecnologias Utilizadas
+Transformers (Hugging Face), Datasets (Hugging Face), PyTorch (CPU/GPU com FP16 quando disponível) e Python 3.8+.
 
 ---
 
-## **3. Arquitetura e Configuração do Modelo**
+## 2. Preparação e Seleção do Dataset
 
-### **3.1 Modelo Base e Fallbacks**
+### 2.1 Origem dos Dados
+Baseado no LF-Amazon-1.3M (produtos Amazon). Um processo de extração mapeia o campo title para question e content para answer, filtrando textos inválidos e limpando entidades HTML. O resultado é o arquivo produtos_qa.csv.
 
-**Modelo Principal**: `distilbert-base-cased-distilled-squad`
-- **Arquitetura**: Transformer encoder com 6 camadas
-- **Parâmetros**: ~67M parâmetros (50% menos que BERT-base)
-- **Contexto Máximo**: 512 tokens
-- **Vocabulário**: 28,996 tokens
-- **Pré-treinamento**: Dataset SQuAD v1.1
+### 2.2 Estrutura do Dataset Processado
+Arquivo CSV em UTF-8, com duas colunas: question (nome ou título do produto) e answer (descrição limpa). É um subconjunto consistente e pronto para QA.
 
-**Sistema de Fallback Automático**:
-O código implementa um sistema robusto de fallback caso o modelo principal não esteja disponível:
+### 2.3 Transformação para QA (versão revisada)
+1) Geração de quatro variações de pergunta por item: “What is …?”, “Describe …”, “What are the features of …?”, “Tell me about …”.
+2) Contexto: a descrição do produto (com limite de 600 caracteres para reduzir truncamento e acelerar).
+3) Resposta como trecho real (span): subtrecho do contexto escolhido por heurística. Preferência por frase contendo o nome do produto; se não houver, a primeira frase. O tamanho do trecho é limitado entre 20 e 200 caracteres. O índice inicial é calculado buscando o trecho dentro do contexto.
+4) Limpeza: decodificação de entidades HTML e normalizações simples.
 
-1. **Primeira tentativa**: `DistilBertForQuestionAnswering` específico
-2. **Fallback**: `AutoModelForQuestionAnswering` genérico
-3. **Modelo alternativo**: `distilbert-base-uncased-distilled-squad`
+Comparação com a versão antiga: antes a resposta era a descrição completa com início no índice zero; agora é um trecho curto e localizado, o que melhora o sinal de treino e a qualidade das predições.
 
-```python
-try:
-    # Modelo principal (cased)
-    tokenizer = DistilBertTokenizerFast.from_pretrained(model_name)
-    model = DistilBertForQuestionAnswering.from_pretrained(model_name)
-except Exception:
-    # Fallback para uncased
-    model_name = "distilbert-base-uncased-distilled-squad" 
-    tokenizer = AutoTokenizer.from_pretrained(model_name)
-    model = AutoModelForQuestionAnswering.from_pretrained(model_name)
-```
-
-### **3.2 Modificações da Arquitetura**
-- **Cabeça de QA**: Duas camadas lineares para predição de início e fim da resposta
-- **Tokenização**: DistilBertTokenizerFast para processamento otimizado
-- **Ativação**: Softmax para probabilidades de posição
-
-### **3.3 Configuração de Tokenização**
-```python
-tokenizer_config = {
-    "max_length": 384,           # Comprimento máximo da sequência
-    "stride": 128,               # Overlap entre chunks longos
-    "truncation": True,          # Truncar sequências longas
-    "padding": "max_length",     # Padding até max_length
-    "return_overflowing_tokens": True,  # Para textos longos
-    "return_offsets_mapping": True      # Para mapear posições
-}
-```
+### 2.4 Divisão do Dataset
+Embaralhamento com semente 42 e separação 80% para treino e 20% para validação. Conversão para o formato de datasets do Hugging Face com offsets e suporte a textos longos via overflow.
 
 ---
 
-## **4. Processo de Fine-tuning**
+## 3. Arquitetura e Configuração do Modelo
 
-### **4.1 Preparação dos Features**
+### 3.1 Modelo Base e Fallbacks
+Modelo principal: distilbert-base-cased-distilled-squad. Caso falhe, há fallback automático para distilbert-base-uncased-distilled-squad usando componentes genéricos. Isso garante continuidade mesmo em ambientes com restrições.
 
-#### **4.1.1 Tokenização**
-O processo de tokenização converte o par (pergunta, contexto) em tokens:
+### 3.2 Ajustes de Robustez
+Compatibilidade com versões antigas do Accelerate por meio de correção na assinatura de unwrap_model (quando necessário). TrainingArguments com estratégia de fallback: tentativa primeiro da API moderna e, se não suportada, passagem para configurações compatíveis e avaliação manual ao final do treino.
 
-```python
-def tokenization_process(question, context):
-    # Input: "What is Product?" + "Description of product..."
-    # Output: [CLS] question_tokens [SEP] context_tokens [SEP]
-    
-    tokens = tokenizer(
-        question, context,
-        truncation=True,
-        max_length=384,
-        stride=128,
-        padding="max_length"
-    )
-    return tokens
-```
-
-#### **4.1.2 Processamento dos Features**
-O processo de preparação dos features envolve:
-
-```python
-def tokenization_process(question, context):
-    # Input: "What is Product?" + "Description of product..."
-    # Output: [CLS] question_tokens [SEP] context_tokens [SEP]
-    
-    tokens = tokenizer(
-        question, context,
-        truncation=True,
-        max_length=384,
-        stride=128,
-        padding="max_length"
-    )
-    return tokens
-```
-
-O sistema automaticamente identifica as posições de início e fim das respostas no contexto tokenizado, mapeando as posições de caracteres para posições de tokens.
-
-### **4.2 Estratégia de Treinamento**
-
-#### **4.2.1 Função de Loss**
-- **Cross-entropy loss** para posições de início e fim
-- **Loss combinado**: `loss = (start_loss + end_loss) / 2`
-
-#### **4.2.2 Otimização**
-- **Otimizador**: AdamW
-- **Learning Rate**: 2e-5 com warmup
-- **Weight Decay**: 0.01
-- **Warmup Steps**: 500
-
-#### **4.2.3 Estratégia de Avaliação**
-- **Frequência**: A cada 500 steps
-- **Métrica Principal**: Overall accuracy (média de start e end accuracy)
-- **Early Stopping**: Baseado na melhor métrica de validação
+### 3.3 Tokenização
+Uso de janela de 384 tokens com stride 128, truncamento e offsets de caracteres para converter posições de resposta no texto em posições de tokens. Overflow para contextos longos garante cobertura do conteúdo mesmo quando há cortes.
 
 ---
 
-## **5. Parâmetros e Configurações**
+## 4. Processo de Fine-tuning
 
-### **5.1 Hiperparâmetros de Treinamento**
+### 4.1 Preparação dos Features
+Para cada par (pergunta, contexto), aplica-se tokenização com overflow e offsets. As posições inicial e final da resposta são convertidas de caracteres para tokens. Quando a resposta não cabe no fragmento, aquele fragmento recebe marcação de sem resposta.
 
-| Parâmetro | Valor | Justificativa |
-|-----------|-------|---------------|
-| **Learning Rate** | 2e-5 | Taxa padrão para fine-tuning de BERT |
-| **Batch Size** | 8 | Equilibrio memória/convergência |
-| **Épocas** | 3 | Suficiente para fine-tuning sem overfitting |
-| **Max Length** | 384 | Compromisso entre contexto e eficiência |
-| **Weight Decay** | 0.01 | Regularização L2 |
-| **Warmup Steps** | 500 | Estabilização inicial do learning rate |
+### 4.2 Estratégia de Treino e Memória
+Gradient Checkpointing ativo em GPU para reduzir pico de memória. Tamanho de batch dinâmico: GPUs até cerca de 4,5 GB usam batch 2 com acumulação de gradiente para batch efetivo próximo de 8; GPUs com mais VRAM usam batch 8. FP16 habilitado em GPU para acelerar e economizar memória. Em CPU, pin memory é desativado para evitar overhead.
 
-### **5.2 Configurações de Hardware**
-```python
-# Configuração automática de dispositivo
-device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-
-# FP16 para otimização de memória (se GPU disponível)
-fp16 = torch.cuda.is_available()
-```
-
-### **5.3 Configurações de Checkpoint**
-- **Save Strategy**: A cada 1000 steps
-- **Evaluation Strategy**: A cada 500 steps  
-- **Load Best Model**: Sim (baseado em overall_accuracy)
-- **Output Directory**: `./results`
+### 4.3 Salvamento e Reprodutibilidade
+O modelo e o tokenizer são salvos em ./qa_model_finetuned. Ao executar novamente o treinamento no mesmo diretório, o conteúdo é sobrescrito; use diretórios com carimbo de data para versionar.
 
 ---
 
-## **6. Avaliação e Métricas**
+## 5. Parâmetros e Configurações
 
-## **6. Avaliação e Métricas**
-
-### **6.1 Métricas Implementadas**
-
-#### **6.1.1 Start Position Accuracy**
-```python
-start_accuracy = np.mean(np.argmax(start_predictions, axis=1) == start_labels)
-```
-Mede a precisão na predição da posição inicial da resposta.
-
-#### **6.1.2 End Position Accuracy**
-```python
-end_accuracy = np.mean(np.argmax(end_predictions, axis=1) == end_labels)
-```
-Mede a precisão na predição da posição final da resposta.
-
-#### **6.1.3 Overall Accuracy**
-```python
-overall_accuracy = (start_accuracy + end_accuracy) / 2
-```
-Métrica combinada usada para seleção do melhor modelo.
-
-### **6.2 Monitoramento do Treinamento**
-- **Logging**: A cada 100 steps
-- **Avaliação**: A cada 500 steps  
-- **Checkpoint**: A cada 1000 steps
-- **Early Stopping**: Baseado na métrica principal
-
-### **6.3 Métricas Esperadas**
-Para datasets de produtos bem estruturados:
-- **Start Accuracy**: 85-95%
-- **End Accuracy**: 80-90%
-- **Overall Accuracy**: 82-92%
+Parâmetros padrão e recomendações:
+• Taxa de aprendizado: 2e-5 (ajuste estável para modelos BERT-like).  
+• Épocas: 3 (bom equilíbrio entre adaptação e risco de overfitting).  
+• Janela de tokens: 384 (compromisso entre cobertura de contexto e custo).  
+• Stride: 128 (sobreposição entre janelas).  
+• Weight decay: 0,01 (regularização).  
+• Warmup steps: 500 (estabilização do otimizador).  
+• Batch por dispositivo: 2 a 8, conforme VRAM.  
+• FP16: habilitado automaticamente em GPU.  
+• Avaliação: automática quando a API suporta; caso contrário, avaliação manual ao final.  
+• Checkpoints: espaçados para reduzir custo de I/O em máquinas com disco mais lento.
 
 ---
 
-## **7. Instruções de Uso**
+## 6. Avaliação e Métricas
 
-### **7.1 Pré-requisitos e Verificações**
+### 6.1 Métricas
+Start accuracy, end accuracy e overall accuracy (média das duas). Essas métricas medem a precisão de apontar corretamente o token inicial e final do trecho de resposta.
 
-#### **7.1.1 Instalação das Dependências**
-```bash
-# Instalar dependências - comando completo
-pip install torch transformers[torch] datasets pandas numpy accelerate
+### 6.2 Monitoramento
+Registros periódicos durante o treino. Avaliação em etapas quando disponível; se não, é feita uma avaliação completa ao final do treinamento.
 
-# Verificar instalação
-python -c "from transformers import AutoModelForQuestionAnswering; print('OK')"
-```
-
-#### **7.1.2 Verificações Automáticas**
-O script inclui uma função `check_dependencies()` que verifica automaticamente:
-
-- ✅ **Transformers**: Versão e funcionalidade
-- ✅ **Datasets**: Disponibilidade do módulo
-- ✅ **PyTorch**: Instalação e versão
-- ✅ **HuggingFace Hub**: Conectividade e download de modelos
-- ✅ **Hardware**: Detecção automática de GPU/CPU
-
-**Saídas esperadas:**
-```
-✓ transformers: 4.20.1
-✓ datasets: 2.8.0  
-✓ torch: 2.0.1
-✓ Consegue carregar modelos do HuggingFace
-Using device: cuda / cpu
-```
-
-### **7.2 Preparação dos Dados**
-1. **Dataset original**: Extrair `trn.json` de `LF-Amazon-1.3M.zip`
-2. **Script de processamento**: Utilizar `extract_data.py` para gerar `produtos_qa.csv`
-3. **Colocação do arquivo**: O arquivo `produtos_qa.csv` deve estar no mesmo diretório do script
-4. **Verificação de dependências**: O script inclui verificação automática de todas as dependências
-5. **Formato do CSV resultante**:
-   ```csv
-   question,answer
-   "Nome do Produto","Descrição detalhada..."
-   ```
-
-### **7.3 Execução do Treinamento**
-```bash
-# O script está configurado para usar produtos_qa.csv automaticamente
-python fine_tuning_script.py
-
-# Para usar um arquivo diferente, modifique no código:
-# df = load_and_validate_csv('seu_arquivo.csv')
-```
-
-**Verificações automáticas incluídas:**
-- ✅ Verificação de dependências instaladas
-- ✅ Teste de conexão com HuggingFace Hub  
-- ✅ Validação do formato do CSV
-- ✅ Limpeza automática de dados inconsistentes
-
-### **7.4 Uso do Modelo Treinado**
-
-#### **7.4.1 Carregamento do Modelo**
-```python
-from transformers import AutoTokenizer, AutoModelForQuestionAnswering
-import torch
-
-# Carregar modelo treinado
-tokenizer = AutoTokenizer.from_pretrained('./qa_model_finetuned')
-model = AutoModelForQuestionAnswering.from_pretrained('./qa_model_finetuned')
-```
-
-#### **7.4.2 Fazer Predições**
-```python
-# Exemplo de uso
-question = "What is Girls Ballet Tutu Neon Blue?"
-context = "Dance tutu for girls ages 2-8 years. Perfect for dance practice, recitals and performances, costumes or just for fun!"
-
-# Tokenizar entrada
-inputs = tokenizer(question, context, return_tensors="pt")
-outputs = model(**inputs)
-
-# Extrair resposta
-answer_start = torch.argmax(outputs.start_logits)
-answer_end = torch.argmax(outputs.end_logits) + 1
-
-# Converter tokens para texto
-answer = tokenizer.convert_tokens_to_string(
-    tokenizer.convert_ids_to_tokens(inputs["input_ids"][0][answer_start:answer_end])
-)
-
-print(f"Answer: {answer}")
-```
-
-#### **7.4.3 Função de Teste Integrada**
-O script inclui uma função `test_model()` que testa automaticamente o modelo com exemplos predefinidos após o treinamento.
+### 6.3 Resultados Práticos (amostra de execução real)
+Com GPU (GeForce GTX 1650, CUDA 12.1): cerca de 4 minutos e 39 segundos de treino e aproximadamente 6 segundos de avaliação.  
+Com CPU: cerca de 31 minutos e 41 segundos para o mesmo conjunto.  
+Exemplo de métricas de validação observadas: start ≈ 0,971, end ≈ 0,804 e overall ≈ 0,888.  
+Observação: tempos e métricas variam por hardware e tamanho do dataset.
 
 ---
 
-## **8. Considerações e Limitações**
+## 7. Instruções de Uso
 
-### **8.1 Limitações Técnicas**
-- **Contexto máximo**: 384 tokens (pode truncar textos longos)
-- **Resposta única**: Modelo assume uma resposta por pergunta
-- **Domínio específico**: Otimizado para produtos Amazon, pode não generalizar
-
-### **8.2 Pipeline de Dados**
-```
-LF-Amazon-1.3M.zip → trn.json → extract_data.py → produtos_qa.csv → Fine-tuning
-```
-
-**Pontos de atenção no pipeline:**
-- Qualidade dos dados originais do trn.json
-- Eficácia do script extract_data.py na limpeza
-- Balanceamento do dataset produtos_qa.csv
-- Representatividade das categorias de produtos
-
-### **8.3 Otimizações Possíveis**
-1. **Aumento de dados**: Processar mais registros do trn.json
-2. **Diversificação**: Incluir diferentes categorias de produtos
-3. **Hiperparâmetros**: Ajustar learning rate e épocas específicamente para dados da Amazon
-4. **Ensemble**: Combinar modelos treinados em subsets diferentes
-
-### **8.4 Monitoramento de Produção**
-- Implementar logging de predições sobre produtos
-- Monitorar tempo de resposta para consultas de e-commerce
-- Avaliar qualidade das respostas em diferentes categorias
-- Retreinar com novos produtos do dataset LF-Amazon periodicamente
-
-### **8.5 Considerações de Recursos**
-- **Dataset LF-Amazon-1.3M**: ~500MB-2GB compactado
-- **Processamento**: CPU intensivo para extract_data.py
-- **Treinamento**: GPU recomendada para datasets grandes (>10k produtos)
-- **Armazenamento**: ~1GB para modelo + dataset processado
+• Ter Python e as bibliotecas instaladas (Transformers, Datasets, PyTorch e Accelerate).  
+• Preparar o arquivo produtos_qa.csv no mesmo diretório do script de treinamento, com duas colunas: question e answer (título e descrição do produto).  
+• Executar o script de fine-tuning. Ele valida dependências, carrega e limpa o CSV, gera trechos de resposta reais, separa treino/validação, treina, avalia e salva o resultado em ./qa_model_finetuned.  
+• Para versionamento, altere a pasta de saída a cada novo treino.
 
 ---
 
-## **9. Conclusão**
+## 8. Considerações e Limitações
 
-Este documento apresentou uma implementação completa de fine-tuning do DistilBERT para Question Answering utilizando dados reais de produtos da Amazon (dataset LF-Amazon-1.3M). A solução oferece:
+• A janela de contexto de 384 tokens pode truncar descrições muito longas, embora o stride e o corte a 600 caracteres mitiguem o problema.  
+• A heurística de seleção de trecho de resposta é simples; em alguns casos, pode não capturar a melhor frase possível.  
+• As métricas de posição são úteis, mas podem ser complementadas por métricas estilo SQuAD (F1/Exact Match) para avaliações mais rigorosas.  
+• Ao repetir o treinamento no mesmo diretório, o conteúdo anterior é sobrescrito.
 
-- **Pipeline completo**: De dados brutos (trn.json) até modelo funcional
-- **Escalabilidade**: Processamento eficiente de datasets massivos
-- **Especificidade**: Otimizado para domínio de e-commerce/produtos
-- **Robustez**: Tratamento de dados reais com inconsistências
+---
 
-**Fluxo de trabalho implementado:**
-1. ✅ Extração do `trn.json` do dataset LF-Amazon-1.3M
-2. ✅ Processamento via `extract_data.py` → `produtos_qa.csv`  
-3. ✅ Limpeza e validação automatizada dos dados
-4. ✅ Fine-tuning do DistilBERT com parâmetros otimizados
-5. ✅ Avaliação e salvamento do modelo treinado
+## 9. Validação de Inferência (pós-treino)
 
-O sistema está pronto para produção e pode processar consultas sobre produtos com alta precisão, aproveitando o conhecimento específico do domínio Amazon contido no dataset LF-Amazon-1.3M.
+Validador robusto que aceita contextos longos com overflow, retorna a resposta textual, a confiança (conversão de escores para probabilidades) e os índices de caracteres do trecho no contexto. Suporta CPU e GPU e funciona bem para demonstrações práticas. Em apresentações, é possível exibir também o top-k de respostas candidatas e destacar visualmente o trecho no texto.
+
+Exemplo de saída real observada: resposta correta destacada e confiança próxima de 0,94 no primeiro candidato, com alternativas de menor confiança listadas em seguida.
+
+---
+
+## 10. Conclusão
+
+A versão revisada mantém o pipeline completo do projeto e adiciona melhorias relevantes: respostas como trechos reais, limitação de contexto com stride, otimizações para GPU (incluindo FP16 e gradient checkpointing), fallbacks de compatibilidade entre versões, e um validador de inferência robusto. Na prática, isso reduziu significativamente o tempo de treinamento em GPU e produziu métricas consistentes no conjunto de validação, deixando o sistema pronto para demonstrações e uso aplicado em QA de produtos.
